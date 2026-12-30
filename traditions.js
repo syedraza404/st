@@ -432,5 +432,6 @@ function init(){
  if(typeof renderPeople==='function')renderPeople(true);else renderProfile();
  initialized=true;ensureMode('directory');
 }
+window.theoryTraditionRoutes={items:all,state,openEntry,openMode(mode,values={}){clearFilters();Object.assign(state,values);state.debate=values.debate??null;state.browse=false;ensureMode(mode);}};
 init();
 })();

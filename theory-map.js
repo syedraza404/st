@@ -72,5 +72,9 @@ canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-dra
 function endDrag(){drag=null;canvas.classList.remove('is-dragging');setTimeout(()=>{moved=false},0)}
 canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
 if(window.ResizeObserver)new ResizeObserver(()=>{if(initialized&&!$('map').hidden)drawMap()}).observe(canvas);
+window.theoryMapRoutes={
+ getState:()=>({mode,tracedName,selection:[...selection],region:region.value}),
+ restore({mode:next='all',name='',ids=[],region:area=''}){query.value=cohort.value=theme.value=history.value='';region.value=area;tracedName=name||tracedName;setMode(next);if(ids.length){const valid=ids.filter(id=>locations.some(p=>p.id===id));if(valid.length){select(valid,false);fit(valid,135)}}}
+};
 window.theoryMapOnOpen=function(){if(!initialized){initialized=true;drawBase();setMode('all')}else drawMap()};
 })();
