@@ -120,9 +120,27 @@ function showScholar(name){
  const connections=scholar.connections;
  const works=[...new Set(connections.map(c=>c.person.work).filter(Boolean))];
  $tr('tr-scholar-name').textContent=name;
- $tr('tr-scholar-content').innerHTML='<p class="meta">Contextual scholar · '+connections.length+' linked '+(connections.length===1?'entry':'entries')+' in Traditions</p><div class="tr-scholar-connections">'+connections.map(c=>'<article><div class="eyebrow">'+e(c.person.role)+'</div><h3>'+e(c.item.name)+'</h3><p>'+e(c.person.note||'Read this thinker alongside the specified tradition and its primary works.')+'</p>'+itemButton(c.item,'related-link','Open this tradition or current →')+'</article>').join('')+'</div>'+(works.length?section('Selected works',readingsMarkup(works)):'');
+ $tr('tr-scholar-content').innerHTML='<button type="button" class="secondary" data-tr-thinker-note="'+e(name)+'">Open in Thinkers →</button><p class="meta">Contextual scholar · '+connections.length+' linked '+(connections.length===1?'entry':'entries')+' in Traditions</p><div class="tr-scholar-connections">'+connections.map(c=>'<article><div class="eyebrow">'+e(c.person.role)+'</div><h3>'+e(c.item.name)+'</h3><p>'+e(c.person.note||'Read this thinker alongside the specified tradition and its primary works.')+'</p>'+itemButton(c.item,'related-link','Open this tradition or current →')+'</article>').join('')+'</div>'+(works.length?section('Selected works',readingsMarkup(works)):'');
  if(!dialog.open)dialog.showModal();
 }
+// A shared index powers the expanded Thinkers directory without duplicating dossiers.
+function thinkerMetadata(name){
+ const connections=scholars.get(name)?.connections||[];
+ const ids=[...new Set(connections.map(c=>familyFor(c.item).id))];
+ const label=ids.map(id=>byKey.get(id).name).slice(0,2).join(' · ');
+ return {families:ids,label,search:[name,...connections.flatMap(c=>[c.item.name,familyFor(c.item).name,c.person.role,c.person.note,c.person.work])].join(' ')};
+}
+function contextualProfile(name){
+ const scholar=scholars.get(name);if(!scholar)return '';
+ const connections=scholar.connections;
+ const works=[...new Set(connections.map(c=>c.person.work).filter(Boolean))];
+ // Consolidate equivalent labels, but preserve each distinct intellectual connection.
+ const groups=new Map();
+ for(const c of connections){const key=[c.person.role,c.person.note,c.person.work].join('|');if(!groups.has(key))groups.set(key,{person:c.person,items:[]});groups.get(key).items.push(c.item);}
+ return '<div class="profile-head"><div><div class="kicker">Contextual scholar note</div><h2>'+e(name)+'</h2><p class="meta">'+connections.length+' linked '+(connections.length===1?'entry':'entries')+' in Traditions</p></div></div><p class="scholar-note-intro">Research contributions and reading connections across intellectual traditions. Connections can include membership, influence, affinity or critical dialogue.</p>'+section('Intellectual contributions and connections','<div class="scholar-note-connections">'+[...groups.values()].map(g=>'<article><div class="eyebrow">'+e(g.person.role)+'</div><h3>'+e(g.items[0].name)+'</h3><p>'+e(g.person.note||'Read this thinker alongside the primary works of this tradition.')+'</p><div class="related-links">'+g.items.map(i=>itemButton(i)).join('')+'</div></article>').join('')+'</div>')+(works.length?section('Selected works',readingsMarkup(works)):'')+'<div class="source">Independent synthesis based on the reading connections in Traditions.</div>';
+}
+const contextualEntries=[...scholars.keys()].filter(n=>!allNames.has(n)).map(name=>({id:'ctx:'+name,name,context:true,...thinkerMetadata(name)})).sort((a,b)=>a.name.localeCompare(b.name,'en',{sensitivity:'base'}));
+window.theoryThinkerCatalogue={entries:contextualEntries,fullMeta:Object.fromEntries(T.map(t=>[t.id,thinkerMetadata(canonicalName(t.name))])),profile:contextualProfile};
 function filterRoster(input){
  const roster=input.closest('.tr-roster'),q=norm(input.value).trim();
  let visible=0;
@@ -320,8 +338,9 @@ function init(){
  $tr('tr-swap').onclick=()=>{[state.left,state.right]=[state.right,state.left];renderComparison()};
  $tr('tr-circle-query').oninput=renderCircles;
  $tr('traditions').addEventListener('click',ev=>{
-  const b=ev.target.closest('[data-tr-mode],[data-tr-open],[data-tr-person],[data-tr-network],[data-tr-compare],[data-tr-debate],[data-tr-scholar],[data-tr-roster-expand],[data-tr-close-scholar],[data-tr-roster-jump]');if(!b)return;
-  if(b.hasAttribute('data-tr-scholar'))showScholar(b.dataset.trScholar);
+  const b=ev.target.closest('[data-tr-mode],[data-tr-open],[data-tr-person],[data-tr-network],[data-tr-compare],[data-tr-debate],[data-tr-scholar],[data-tr-roster-expand],[data-tr-close-scholar],[data-tr-roster-jump],[data-tr-thinker-note]');if(!b)return;
+  if(b.hasAttribute('data-tr-thinker-note')){$tr('tr-scholar-dialog').close();showContextThinker(b.dataset.trThinkerNote)}
+  else if(b.hasAttribute('data-tr-scholar'))showScholar(b.dataset.trScholar);
   else if(b.hasAttribute('data-tr-close-scholar'))$tr('tr-scholar-dialog').close();
   else if(b.hasAttribute('data-tr-roster-jump')){const roster=$tr('tr-detail').querySelector('.tr-roster');if(roster)roster.scrollIntoView({block:'start',behavior:'smooth'})}
   else if(b.hasAttribute('data-tr-roster-expand')){
@@ -339,7 +358,11 @@ function init(){
  $tr('tr-graph').addEventListener('keydown',ev=>{if(['Enter',' '].includes(ev.key)&&ev.target.hasAttribute('data-tr-open')){ev.preventDefault();openEntry(ev.target.getAttribute('data-tr-open'))}});
  $tr('profile').addEventListener('click',ev=>{const b=ev.target.closest('[data-tr-open]');if(b)openEntry(b.dataset.trOpen)});
  // First renderProfile occurs in index.html before this enhancement is loaded.
- renderProfile(); initialized=true;ensureMode('directory');
+ const total=T.length+contextualEntries.length, fmt=n=>n.toLocaleString('en-US');
+ $tr('home-thinker-count').textContent=fmt(total);$tr('thinker-total').textContent=fmt(total);$tr('dossier-total').textContent=fmt(T.length);$tr('context-total').textContent=fmt(contextualEntries.length);
+ $tr('thinker-tradition').innerHTML='<option value="">All traditions</option>'+families.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(f=>'<option value="'+e(f.id)+'">'+e(f.name)+'</option>').join('');
+ if(typeof renderPeople==='function')renderPeople(true);else renderProfile();
+ initialized=true;ensureMode('directory');
 }
 init();
 })();
