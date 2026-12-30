@@ -193,7 +193,7 @@ function contextualProfile(name){
  for(const c of connections){const key=[c.person.role,c.person.note,c.person.work].join('|');if(!groups.has(key))groups.set(key,{person:c.person,items:[]});groups.get(key).items.push(c.item);}
  const schoolReadings=[...new Set([...item.reading,...f.reading])].filter(x=>!works.includes(x)).slice(0,5);
  const links=[...new Set(connections.map(c=>c.item))];
- const head='<div class="profile-head">'+personPortrait({name})+'<div><div class="kicker">Tradition-based theory profile</div><h2>'+e(name)+'</h2><p class="meta">'+e(thinkerMetadata(name).label)+'</p></div></div>';
+ const head='<div class="profile-head">'+personPortrait({name})+'<div><div class="kicker">Tradition-based theory profile</div><h2>'+e(name)+'</h2><p class="meta">'+e(thinkerMetadata(name).label)+'</p>'+portraitSourceMarkup(name)+'</div></div>';
  const tags='<div class="related-links">'+links.map(i=>itemButton(i)).join('')+'</div>';
  const historical=dossier('Historical conditions',para('Intellectual setting: '+item.name+' · '+item.period+'.')+para(f.origins));
  const formation=dossier('Biographical and intellectual formation',para(name+' is included in this reading pathway as '+roles.join('; ')+'.')+para('The wider institutional ecology of this tradition includes '+f.institutions.replace(/\.$/,'')+'.')+para('This contextual account records intellectual roles and connections; it does not establish individual biographical dates, training or formal membership.'));
