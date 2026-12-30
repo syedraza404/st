@@ -4,15 +4,84 @@
 const $tr = id => document.getElementById(id);
 const e = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const split = value => String(value||'').split('; ').filter(Boolean);
-const personRefs = value => split(value).map(x=>{const [name,role]=x.split('~');return {name,role:role||'Associated reading'}});
+const aliases = new Map(Object.entries({
+ 'John H. Goldthorpe':'John Goldthorpe','John H Goldthorpe':'John Goldthorpe','Walter W. Powell':'Walter Powell',
+ 'Howard S. Becker':'Howard Becker','Cedric J. Robinson':'Cedric Robinson','Peter A. Hall':'Peter Hall',
+ 'Beverly J. Silver':'Beverly Silver','Margaret R. Somers':'Margaret Somers','Martha R. Somers':'Margaret Somers',
+ 'Margaret Somers':'Margaret Somers','Mustafa Emirbayer':'Mustafa Emirbayer','Isaac Ariail Reed':'Isaac Reed',
+ 'Dave Elder-Vass':'David Elder-Vass','Elizabeth Clemens':'Elisabeth S. Clemens','Elizabeth S. Clemens':'Elisabeth S. Clemens',
+ 'Richard J. Bernstein':'Richard J. Bernstein','Richard Bernstein':'Richard J. Bernstein','C. K. Yang':'Yang Qingkun (C. K. Yang)',
+ 'Don Zimmerman':'Don H. Zimmerman','Andre Gunder Frank':'André Gunder Frank','Mariam Dalla Costa':'Mariarosa Dalla Costa'
+}));
+const canonicalName=n=>aliases.get(n.trim())||n.trim();
+const personRefs = value => split(value).map(x=>{const [name,role]=x.split('~');return {name:canonicalName(name),role:role||'Related reading',note:'',work:''}});
+const mergePeople=(...lists)=>{
+ const entries=new Map();
+ lists.flat().forEach(p=>{const k=p.name;if(!entries.has(k)||(!entries.get(k).note&&p.note))entries.set(k,p)});
+ return [...entries.values()];
+};
+const rosterGroups=new Map();
+[TR_ROSTER_TEXT,TR_ROSTER_MORE,TR_ROSTER_GLOBAL,TR_ROSTER_EXTRAS].join('\n').trim().split(/\n/).filter(x=>x.trim()).forEach(line=>{
+ const [key,label,raw]=line.split('|');
+ const people=raw.split(';').filter(Boolean).map(x=>{const [name,role,note,work]=x.split('~');return {name:canonicalName(name),role,note:note||'',work:work||''}});
+ if(!rosterGroups.has(key))rosterGroups.set(key,[]);
+ rosterGroups.get(key).push({label,people:mergePeople(people)});
+});
+// Add all three historical generations and contemporary successors before building the data model.
+for(const [id,branch] of TR_EXTRA_BRANCHES){const f=TRADITION_ROWS.find(r=>r[0]===id);if(f)f[15].push(branch)}
+// The Frankfurt overview appears in both Marxian and critical-theory pathways.
+// Show the same generational rosters, rather than a shortened or conflicting version.
+rosterGroups.set('marx:10',['critical:0','critical:5','critical:6','critical:7'].flatMap(k=>rosterGroups.get(k)||[]));
+rosterGroups.set('history:0',rosterGroups.get('history:4')||[]);
+TRADITION_SOURCE_LINKS.push(
+ ['Annales School: Peter Burke, The French Historical Revolution','https://www.wiley.com/en-sg/the-french-historical-revolution-the-annales-school-1929-2014-2nd-edition-p-9780745661131'],
+ ['Annales School: University of Münster historiographical guide','https://www.uni-muenster.de/Geschichte/SWG-Online/alltagsgeschichte/glossar_annales.htm'],
+ ['Frankfurt School: Internet Encyclopedia of Philosophy','https://iep.utm.edu/critical-theory-frankfurt-school/']
+);
+
 const families = TRADITION_ROWS.map(r=>{
  const [id,name,period,region,themes,origins,problem,commitments,debatetext,institutions,encounters,today,reading,people,related,branches]=r;
  return {id,key:id,name,type:'Tradition',period,region,themes,origins,problem,commitments,debatetext,institutions,encounters,today,reading:split(reading),people:personRefs(people),related:split(related),branches:branches.map((b,i)=>({key:id+':'+i,familyId:id,name:b[0],type:b[1],period:b[2],region:b[2],description:b[3],people:personRefs(b[4]),reading:split(b[5])}))};
 });
+for(const f of families){
+ for(const b of f.branches){
+  const groups=rosterGroups.get(b.key)||[];
+  const rosterPeople=mergePeople(groups.flatMap(g=>g.people));
+  const existing=b.people.filter(p=>!rosterPeople.some(x=>x.name===p.name));
+  b.groups=[...groups,...(existing.length?[{label:'Additional reading connections',people:existing}]:[])];
+  b.people=mergePeople(rosterPeople,existing);
+ }
+ if(f.id==='critical'){
+  const generationKeys=['critical:0','critical:5','critical:6','critical:7'];
+  const generationGroups=generationKeys.flatMap(k=>f.branches.find(b=>b.key===k)?.groups||[]);
+  const themeGroups=f.branches.filter(b=>!generationKeys.includes(b.key)).map(b=>({label:b.name,people:b.people}));
+  f.groups=[...generationGroups,...themeGroups];
+ }else{
+  f.groups=f.branches.map(b=>({label:b.name,people:b.people}));
+ }
+ const originals=f.people.filter(p=>!f.groups.some(g=>g.people.some(x=>x.name===p.name)));
+ if(originals.length)f.groups.unshift({label:'Additional orientation and reading connections',people:originals});
+ f.people=mergePeople(f.groups.flatMap(g=>g.people),originals);
+ // Present Frankfurt's chronological genealogy ahead of its thematic currents.
+ if(f.id==='critical'){const keys=['critical:0','critical:5','critical:6','critical:7'];f.branches.sort((a,b)=>(keys.includes(a.key)?keys.indexOf(a.key):10+Number(a.key.split(':')[1]))-(keys.includes(b.key)?keys.indexOf(b.key):10+Number(b.key.split(':')[1])))}
+}
 const all = families.flatMap(f=>[f,...f.branches]);
+
 const byKey = new Map(all.map(x=>[x.key,x]));
 const familyFor = item => item.familyId?byKey.get(item.familyId):item;
-const allNames = new Map(T.map(t=>[t.name,t]));
+const allNames = new Map(T.map(t=>[canonicalName(t.name),t]));
+const scholars = new Map();
+for(const item of all.filter(x=>x.familyId)){
+ for(const p of item.people){
+  if(!scholars.has(p.name))scholars.set(p.name,{name:p.name,connections:[]});
+  scholars.get(p.name).connections.push({item,person:p});
+ }
+}
+for(const f of families)for(const p of f.people){
+ if(!scholars.has(p.name))scholars.set(p.name,{name:p.name,connections:[{item:f,person:p}]});
+}
+const uniqueScholars=scholars.size;
+
 const numCurrents=all.length-families.length;
 const circles=all.filter(x=>/Institutional school|Institutional tradition|Intellectual circle/.test(x.type));
 const compareDebates=[
@@ -34,18 +103,45 @@ let initialized=false;
 function itemButton(item,css='related-link',label=item.name){
  return '<button type="button" class="'+css+'" data-tr-open="'+e(item.key)+'">'+e(label)+'</button>';
 }
-function peopleMarkup(list){
- if(!list.length)return '<p class="meta">See the primary readings for this entry.</p>';
- return '<div class="tr-people">'+list.map(p=>{const t=allNames.get(p.name);return t?
-  '<button type="button" class="tr-person" data-tr-person="'+t.id+'"><b>'+e(p.name)+'</b><small>'+e(p.role)+'</small></button>':
-  '<div class="tr-person tr-context"><b>'+e(p.name)+'</b><small>'+e(p.role==='Associated reading'?'Contextual author':p.role)+' · no profile yet</small></div>';
- }).join('')+'</div>';
+function personCard(p){
+ const t=allNames.get(p.name);
+ const target=t?' data-tr-person="'+t.id+'"':' data-tr-scholar="'+e(p.name)+'"';
+ return '<button type="button" class="tr-person '+(t?'tr-full-person':'tr-context')+'"'+target+' data-tr-roster-person="'+e(p.name+' '+p.role+' '+p.note+' '+p.work)+'"><b>'+e(p.name)+'</b><small class="tr-person-role">'+e(p.role)+'</small>'+(p.note?'<span class="tr-person-note">'+e(p.note)+'</span>':'')+(p.work?'<span class="tr-person-work">'+e(p.work)+'</span>':'')+'<span class="tr-person-action">'+(t?'Thinker profile →':'Scholar note →')+'</span></button>';
 }
+function peopleMarkup(list,groups){
+ if(!list.length)return '<p class="meta">See the primary readings for this entry.</p>';
+ const display=groups?.length?groups:[{label:'Reading connections',people:list}];
+ const open=display.length===1||list.length<=20;
+ return '<div class="tr-roster"><div class="tr-roster-head"><p class="meta"><strong>'+list.length+' distinct thinkers</strong> across '+display.length+' '+(display.length===1?'group':'groups')+'. Relationships and schools overlap.</p><div class="tr-roster-controls"><input type="search" class="search" data-tr-roster-search placeholder="Find a thinker in this roster…" aria-label="Find a thinker in this roster"><button type="button" class="secondary" data-tr-roster-expand>'+(open?'Collapse groups':'Expand all groups')+'</button></div></div>'+display.map(g=>'<details class="tr-roster-group" '+(open?'open':'')+'><summary><span>'+e(g.label)+'</span><small>'+g.people.length+' figures</small></summary><div class="tr-people">'+g.people.map(personCard).join('')+'</div></details>').join('')+'<p class="empty tr-roster-empty" hidden>No matching names or research connections.</p></div>';
+}
+function showScholar(name){
+ const scholar=scholars.get(name);if(!scholar)return;
+ const dialog=$tr('tr-scholar-dialog');
+ const connections=scholar.connections;
+ const works=[...new Set(connections.map(c=>c.person.work).filter(Boolean))];
+ $tr('tr-scholar-name').textContent=name;
+ $tr('tr-scholar-content').innerHTML='<p class="meta">Contextual scholar · '+connections.length+' linked '+(connections.length===1?'entry':'entries')+' in Traditions</p><div class="tr-scholar-connections">'+connections.map(c=>'<article><div class="eyebrow">'+e(c.person.role)+'</div><h3>'+e(c.item.name)+'</h3><p>'+e(c.person.note||'Read this thinker alongside the specified tradition and its primary works.')+'</p>'+itemButton(c.item,'related-link','Open this tradition or current →')+'</article>').join('')+'</div>'+(works.length?section('Selected works',readingsMarkup(works)):'');
+ if(!dialog.open)dialog.showModal();
+}
+function filterRoster(input){
+ const roster=input.closest('.tr-roster'),q=norm(input.value).trim();
+ let visible=0;
+ roster.querySelectorAll('.tr-roster-group').forEach(group=>{
+  let count=0;
+  group.querySelectorAll('[data-tr-roster-person]').forEach(card=>{
+   const yes=!q||q.split(/\s+/).every(word=>norm(card.dataset.trRosterPerson).includes(word));
+   card.hidden=!yes;if(yes){count++;visible++}
+  });
+  group.hidden=count===0;if(q&&count)group.open=true;
+ });
+ roster.querySelector('.tr-roster-empty').hidden=visible>0;
+}
+
 function readingsMarkup(reading){return '<ul class="tr-reading">'+reading.map(r=>'<li>'+e(r)+'</li>').join('')+'</ul>'}
 function typeBadge(x){return '<span class="tr-badge">'+e(x.type)+'</span>'}
 function section(title,content){return '<section class="tr-dossier"><h3>'+e(title)+'</h3>'+content+'</section>'}
 function relatedFamilies(f){return f.related.map(k=>byKey.get(k)).filter(Boolean)}
-function peopleForSearch(i){return i.people.map(p=>p.name+' '+p.role).join(' ')}
+function peopleForSearch(i){return i.people.map(p=>p.name+' '+p.role+' '+p.note+' '+p.work).join(' ')}
 function searchable(i){
  if(i.familyId)return [i.name,i.type,i.period,i.description,peopleForSearch(i),i.reading.join(' '),familyFor(i).name].join(' ');
  return [i.name,i.type,i.period,i.region,i.themes,i.origins,i.problem,i.commitments,i.debatetext,i.institutions,i.encounters,i.today,peopleForSearch(i),i.reading.join(' ')].join(' ');
@@ -85,10 +181,11 @@ function renderDirectory(){
 function profile(i){
  const f=familyFor(i);
  const header='<div class="tr-profile-head">'+(i.familyId?itemButton(f,'tr-back','← '+f.name):'')+'<div class="tr-meta">'+typeBadge(i)+'<span>'+e(i.period)+'</span></div><h2>'+e(i.name)+'</h2>'+(!i.familyId?'<p class="meta">'+e(i.region)+'</p>':'')+'</div>';
- const actions='<div class="tr-actions"><button class="secondary" type="button" data-tr-network="'+e(f.key)+'">View constellation</button><button class="secondary" type="button" data-tr-compare="'+e(i.key)+'">Compare with another</button></div>';
+ const actions='<div class="tr-actions"><button class="secondary" type="button" data-tr-network="'+e(f.key)+'">View constellation</button><button class="secondary" type="button" data-tr-compare="'+e(i.key)+'">Compare with another</button><button class="secondary" type="button" data-tr-roster-jump>Browse '+i.people.length+' thinkers</button></div>';
  if(i.familyId){
   const related=all.filter(x=>x.key!==i.key&&x.name===i.name);
-  return header+'<p class="tr-claim">'+e(i.description)+'</p>'+section('Thinkers and reading connections',peopleMarkup(i.people))+section('Primary reading pathway',readingsMarkup(i.reading))+section('Bigger intellectual context','<p>'+e(f.debatetext)+'</p>'+itemButton(f,'related-link','Explore the full '+f.name+' profile'))+(related.length?section('Also included in',related.map(x=>itemButton(x,'related-link',familyFor(x).name+' · '+x.name)).join(' ')):'')+actions;
+  const generations=i.key==='marx:10'?section('Generations and subsequent critical theory','<p>Three conventional historical generations plus a separate, contested grouping of contemporary successors. Select a generation for its own roster and readings.</p><div class="related-links">'+['critical:0','critical:5','critical:6','critical:7'].map(k=>itemButton(byKey.get(k))).join('')+'</div>'):'';
+  return header+'<p class="tr-claim">'+e(i.description)+'</p>'+generations+section('Thinkers, generations and reading connections',peopleMarkup(i.people,i.groups))+section('Primary reading pathway',readingsMarkup(i.reading))+section('Bigger intellectual context','<p>'+e(f.debatetext)+'</p>'+itemButton(f,'related-link','Explore the full '+f.name+' profile'))+(related.length?section('Also included in',related.map(x=>itemButton(x,'related-link',familyFor(x).name+' · '+x.name)).join(' ')):'')+actions;
  }
  const localDebates=compareDebates.filter(d=>familyFor(byKey.get(d.left)).id===f.id||familyFor(byKey.get(d.right)).id===f.id);
  const currents='<div class="tr-currents">'+f.branches.map(b=>'<button class="tr-current" type="button" data-tr-open="'+e(b.key)+'">'+typeBadge(b)+'<strong>'+e(b.name)+'</strong><span>'+e(b.period)+'</span><p>'+e(b.description)+'</p><small>Read current →</small></button>').join('')+'</div>';
@@ -101,7 +198,7 @@ function profile(i){
  section('Intellectual and institutional ecology','<p>'+e(f.institutions)+'</p>')+
  section('Encounters with other traditions','<p>'+e(f.encounters)+'</p><div class="related-links">'+relatedFamilies(f).map(x=>itemButton(x)).join('')+'</div>')+
  section('Thinking with the tradition today','<p>'+e(f.today)+'</p>')+
- section('Thinkers and reading connections',peopleMarkup(f.people))+
+ section('Thinkers, schools and intellectual networks',peopleMarkup(f.people,f.groups))+
  section('Primary reading pathway',readingsMarkup(f.reading));
 }
 function setFiltersFromControls(){
@@ -168,7 +265,7 @@ function compareValue(i,field){
  if(field==='divisions')return i.familyId?'Broader family: '+f.debatetext:i.debatetext;
  if(field==='institutions')return i.familyId?'Broader family: '+f.institutions:i.institutions;
  if(field==='today')return i.familyId?'Broader family applications: '+f.today:i.today;
- if(field==='people')return i.people.map(p=>p.name+(p.role==='Associated reading'?'':' ('+p.role+')')).join(' · ');
+ if(field==='people')return i.people.slice(0,18).map(p=>p.name).join(' · ')+(i.people.length>18?' · plus '+(i.people.length-18)+' additional figures (open full roster)':'');
  if(field==='reading')return i.reading.join(' · ');
  return '';
 }
@@ -192,21 +289,22 @@ function renderCircles(){
  $tr('tr-circles-list').innerHTML=list.length?list.map(i=>'<article class="tr-circle-card">'+typeBadge(i)+'<h3>'+e(i.name)+'</h3><p class="meta">'+e(i.period)+'</p><p>'+e(i.description)+'</p><div class="tr-circle-footer"><span>'+e(familyFor(i).name)+'</span>'+itemButton(i,'secondary','Explore circle →')+'</div></article>').join(''):'<p class="empty">No circles match the search.</p>';
 }
 window.theoryTraditionTags = function(t){
- const hits=all.filter(i=>i.people.some(p=>p.name===t.name));
+ const hits=all.filter(i=>i.people.some(p=>p.name===canonicalName(t.name)));
  if(!hits.length)return '';
  const sorted=hits.sort((a,b)=>Number(!!a.familyId)-Number(!!b.familyId)||a.name.localeCompare(b.name));
- return '<section class="tr-affiliations"><div class="eyebrow">Intellectual traditions &amp; reading connections</div><div class="related-links">'+sorted.map(i=>itemButton(i,'related-link')).join('')+'</div><p class="meta">Connections include affinities, influences and critical interlocutors; they are not claims of exclusive membership.</p></section>';
+ const first=sorted.slice(0,6),more=sorted.slice(6);
+ return '<section class="tr-affiliations"><div class="eyebrow">Intellectual traditions &amp; reading connections</div><div class="related-links">'+first.map(i=>itemButton(i,'related-link')).join('')+'</div>'+(more.length?'<details class="tr-more-affiliations"><summary>Show '+more.length+' more connections</summary><div class="related-links">'+more.map(i=>itemButton(i,'related-link')).join('')+'</div></details>':'')+'<p class="meta">Connections include affinities, influences and critical interlocutors; they are not claims of exclusive membership.</p></section>';
 };
 window.theoryTraditionsOnOpen = ()=>{
  if(!initialized)return;
  ensureMode(state.mode);
 };
 function init(){
- $tr('tr-stats').textContent=families.length+' traditions · '+numCurrents+' currents · '+circles.length+' institutional schools and circles';
+ $tr('tr-stats').textContent=families.length+' traditions · '+numCurrents+' currents · '+uniqueScholars.toLocaleString('en-US')+' linked intellectual figures';
  const opts=(values)=>values.map(x=>'<option value="'+e(x)+'">'+e(x)+'</option>').join('');
  $tr('tr-type').innerHTML+=[...new Set(all.map(x=>x.type))].sort().map(x=>'<option>'+e(x)+'</option>').join('');
  $tr('tr-region').innerHTML+=opts(['Africa','Asia','Australia','Caribbean','China','Europe','France','Germany','global','India','Latin America','United States','Oceania','South Asia','UK']);
- const themes=[...new Set(families.flatMap(f=>split(f.themes)))].sort((a,b)=>a.localeCompare(b));
+ const themes=[...new Set(families.flatMap(f=>split(f.themes).map(x=>x.toLowerCase())))].sort((a,b)=>a.localeCompare(b)).map(x=>x[0].toUpperCase()+x.slice(1));
  $tr('tr-theme').innerHTML+=opts(themes);
  $tr('tr-network-family').innerHTML=families.map(f=>'<option value="'+f.id+'">'+e(f.name)+'</option>').join('');
  $tr('tr-left').innerHTML=$tr('tr-right').innerHTML=compareOpts();
@@ -222,14 +320,22 @@ function init(){
  $tr('tr-swap').onclick=()=>{[state.left,state.right]=[state.right,state.left];renderComparison()};
  $tr('tr-circle-query').oninput=renderCircles;
  $tr('traditions').addEventListener('click',ev=>{
-  const b=ev.target.closest('[data-tr-mode],[data-tr-open],[data-tr-person],[data-tr-network],[data-tr-compare],[data-tr-debate]');if(!b)return;
-  if(b.hasAttribute('data-tr-mode'))ensureMode(b.dataset.trMode);
-  else if(b.hasAttribute('data-tr-open'))openEntry(b.dataset.trOpen);
+  const b=ev.target.closest('[data-tr-mode],[data-tr-open],[data-tr-person],[data-tr-network],[data-tr-compare],[data-tr-debate],[data-tr-scholar],[data-tr-roster-expand],[data-tr-close-scholar],[data-tr-roster-jump]');if(!b)return;
+  if(b.hasAttribute('data-tr-scholar'))showScholar(b.dataset.trScholar);
+  else if(b.hasAttribute('data-tr-close-scholar'))$tr('tr-scholar-dialog').close();
+  else if(b.hasAttribute('data-tr-roster-jump')){const roster=$tr('tr-detail').querySelector('.tr-roster');if(roster)roster.scrollIntoView({block:'start',behavior:'smooth'})}
+  else if(b.hasAttribute('data-tr-roster-expand')){
+   const gs=[...b.closest('.tr-roster').querySelectorAll('.tr-roster-group:not([hidden])')];
+   const open=gs.some(g=>!g.open);gs.forEach(g=>g.open=open);b.textContent=open?'Collapse groups':'Expand all groups';
+  }
+  else if(b.hasAttribute('data-tr-mode'))ensureMode(b.dataset.trMode);
+  else if(b.hasAttribute('data-tr-open')){if($tr('tr-scholar-dialog').open)$tr('tr-scholar-dialog').close();openEntry(b.dataset.trOpen);}
   else if(b.hasAttribute('data-tr-person'))showPerson(b.dataset.trPerson);
   else if(b.hasAttribute('data-tr-network')){state.networkFamily=b.dataset.trNetwork;ensureMode('network');focusPanel()}
   else if(b.hasAttribute('data-tr-compare'))showCompare(b.dataset.trCompare);
   else if(b.hasAttribute('data-tr-debate'))showDebate(Number(b.dataset.trDebate));
  });
+ $tr('traditions').addEventListener('input',ev=>{if(ev.target.hasAttribute('data-tr-roster-search'))filterRoster(ev.target)});
  $tr('tr-graph').addEventListener('keydown',ev=>{if(['Enter',' '].includes(ev.key)&&ev.target.hasAttribute('data-tr-open')){ev.preventDefault();openEntry(ev.target.getAttribute('data-tr-open'))}});
  $tr('profile').addEventListener('click',ev=>{const b=ev.target.closest('[data-tr-open]');if(b)openEntry(b.dataset.trOpen)});
  // First renderProfile occurs in index.html before this enhancement is loaded.
